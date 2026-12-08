@@ -1,4 +1,4 @@
-from enum import StrEnum
+from enum import Enum
 
 import numba
 import numpy as np
@@ -8,7 +8,7 @@ TIMESTAMP_VALUE = 1.5625 * 1e-9  # each raw timestamp is 1.5625 nanoseconds
 MICROSECOND = 1e-6
 
 
-class ClusterModes(StrEnum):
+class ClusterModes(Enum):
     DEFAULT = "Default"
     TREE = "Tree"
 
