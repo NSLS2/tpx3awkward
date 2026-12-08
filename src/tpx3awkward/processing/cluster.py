@@ -7,9 +7,11 @@ import pandas as pd
 TIMESTAMP_VALUE = 1.5625 * 1e-9  # each raw timestamp is 1.5625 nanoseconds
 MICROSECOND = 1e-6
 
+
 class ClusterModes(StrEnum):
     DEFAULT = "Default"
     TREE = "Tree"
+
 
 def _cluster(df, tw, radius, estimate_energy: bool = False, correct_timewalk: bool = False, tree_based=False):
     cols = ["t", "x", "y", "ToT", "t"]
@@ -71,9 +73,9 @@ def _generate_link_trees(events, tw, radius):
     radius_sq = radius**2
 
     for i in range(n):
-        for j in range(i - 1, max(i-200,-1), -1):  # scan backward
-            # if abs(events[i, 4] - events[j, 4]) > max_time:  # early exit based on time, is a root
-            #     break
+        for j in range(i - 1, max(i - 200, -1), -1):  # scan backward
+            if abs(events[i, 4] - events[j, 4]) > max_time:  # early exit based on time, is a root
+                break
             # Compute squared Euclidean distance
             dt = events[i, 4] - events[j, 4]
             dx = events[i, 1] - events[j, 1]
@@ -106,7 +108,7 @@ def _find_cluster_index(parents, root_index):
 def _tree_cluster(events, tw, radius):
     trees = _generate_link_trees(events, tw, radius)
     root_index = np.cumsum(trees < 0)
-    return _find_cluster_index(trees, root_index)-1
+    return _find_cluster_index(trees, root_index) - 1
 
 
 @numba.jit(nopython=True, cache=True)
@@ -224,10 +226,7 @@ def _ingest_cent_data(
 
 
 def cluster_decoded_df(
-    df: pd.DataFrame,
-    tw: float,
-    radius: int,
-    algorithm: ClusterModes | str = ClusterModes.DEFAULT
+    df: pd.DataFrame, tw: float, radius: int, algorithm: ClusterModes | str = ClusterModes.DEFAULT
 ) -> pd.DataFrame:
     """
     Cluster and centroid a decoded DataFrame.
@@ -252,7 +251,7 @@ def cluster_decoded_df(
     correct_timewalk: bool = "t_corr" in df.columns
 
     tree_based = False
-    match algorithm: # just framework allow for more expanded enums
+    match algorithm:  # just framework allow for more expanded enums
         case ClusterModes.TREE:
             tree_based = True
     cluster_labels, col_indices, events = _cluster(
