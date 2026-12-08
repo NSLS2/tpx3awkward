@@ -1,3 +1,5 @@
+from enum import StrEnum
+
 import numba
 import numpy as np
 import pandas as pd
@@ -5,8 +7,11 @@ import pandas as pd
 TIMESTAMP_VALUE = 1.5625 * 1e-9  # each raw timestamp is 1.5625 nanoseconds
 MICROSECOND = 1e-6
 
+class ClusterModes(StrEnum):
+    DEFAULT = "Default"
+    TREE = "Tree"
 
-def _cluster(df, tw, radius, estimate_energy: bool = False, correct_timewalk: bool = False):
+def _cluster(df, tw, radius, estimate_energy: bool = False, correct_timewalk: bool = False, tree_based=False):
     cols = ["t", "x", "y", "ToT", "t"]
     # x, y, ToT, t, energy, t_corr
     col_indices = [0, 1, 2, 3, 0, 0]
@@ -23,7 +28,8 @@ def _cluster(df, tw, radius, estimate_energy: bool = False, correct_timewalk: bo
     events = df[cols].to_numpy(dtype=np.float64)
     events[:, 0] = np.floor_divide(events[:, 0], tw_ts_ticks)  # Bin timestamps into time windows
 
-    labels = _get_cluster_labels(events, tw_ts_ticks, radius)
+    clusterer = _tree_cluster if tree_based else _get_cluster_labels
+    labels = clusterer(events, tw_ts_ticks, radius)
 
     return labels, np.array(col_indices), events[:, 1:]
 
@@ -54,6 +60,53 @@ def _get_cluster_labels(events, tw, radius):
             cluster_id += 1
 
     return labels
+
+
+@numba.jit(nopython=True, cache=True, fastmath=True)
+def _generate_link_trees(events, tw, radius):
+    n = len(events)
+    parents = np.full(n, -1, dtype=np.int64)
+
+    max_time = radius * tw  # maximum time difference allowed for clustering
+    radius_sq = radius**2
+
+    for i in range(n):
+        for j in range(i - 1, max(i-200,-1), -1):  # scan backward
+            # if abs(events[i, 4] - events[j, 4]) > max_time:  # early exit based on time, is a root
+            #     break
+            # Compute squared Euclidean distance
+            dt = events[i, 4] - events[j, 4]
+            dx = events[i, 1] - events[j, 1]
+            dy = events[i, 2] - events[j, 2]
+            distance_sq = dx * dx + dy * dy + dt * dt
+
+            if distance_sq <= radius_sq:  # early exit based on finding parent, is a branch
+                parents[i] = j
+                break
+
+    return parents
+
+
+@numba.jit(nopython=True, cache=True, fastmath=True)
+def _find_cluster_index(parents, root_index):
+    n = len(parents)
+    cluster_id = np.full(n, -1, dtype=np.int64)
+
+    for i in range(n):
+        root_id = parents[i]
+        trail = i
+        while root_id != -1:
+            trail = root_id
+            root_id = parents[root_id]
+        cluster_id[i] = root_index[trail]
+    return cluster_id
+
+
+@numba.jit(nopython=True, cache=True, fastmath=True)
+def _tree_cluster(events, tw, radius):
+    trees = _generate_link_trees(events, tw, radius)
+    root_index = np.cumsum(trees < 0)
+    return _find_cluster_index(trees, root_index)-1
 
 
 @numba.jit(nopython=True, cache=True)
@@ -174,6 +227,7 @@ def cluster_decoded_df(
     df: pd.DataFrame,
     tw: float,
     radius: int,
+    algorithm: ClusterModes | str = ClusterModes.DEFAULT
 ) -> pd.DataFrame:
     """
     Cluster and centroid a decoded DataFrame.
@@ -197,8 +251,12 @@ def cluster_decoded_df(
     estimate_energy: bool = "e" in df.columns
     correct_timewalk: bool = "t_corr" in df.columns
 
+    tree_based = False
+    match algorithm: # just framework allow for more expanded enums
+        case ClusterModes.TREE:
+            tree_based = True
     cluster_labels, col_indices, events = _cluster(
-        df, tw, radius, estimate_energy=estimate_energy, correct_timewalk=correct_timewalk
+        df, tw, radius, estimate_energy=estimate_energy, correct_timewalk=correct_timewalk, tree_based=tree_based
     )
     df["cluster_id"] = cluster_labels
     cluster_array = _group_indices(cluster_labels)
